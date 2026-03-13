@@ -35,14 +35,27 @@ if [ -z "$RELEASES" ]; then
   exit 1
 fi
 
-CONTAINING_RELEASES=()
+SORTED_RELEASES=$(echo "$RELEASES" | sort -V)
+TMPDIR_RESULTS=$(mktemp -d)
+trap 'rm -rf "$TMPDIR_RESULTS"' EXIT
 
-for tag in $(echo "$RELEASES" | sort -V); do
-  STATUS=$(gh api "repos/${REPO}/compare/${tag}...${MERGE_SHA}" -q '.status' 2>/dev/null || echo "error")
+check_tag() {
+  local tag="$1" repo="$2" sha="$3" outdir="$4"
+  STATUS=$(gh api "repos/${repo}/compare/${tag}...${sha}" -q '.status' 2>/dev/null || echo "error")
   if [ "$STATUS" = "behind" ] || [ "$STATUS" = "identical" ]; then
+    touch "${outdir}/${tag}"
+  fi
+}
+export -f check_tag
+
+echo "$SORTED_RELEASES" | xargs -P 10 -I {} bash -c 'check_tag "$@"' _ {} "$REPO" "$MERGE_SHA" "$TMPDIR_RESULTS"
+
+CONTAINING_RELEASES=()
+while IFS= read -r tag; do
+  if [ -f "${TMPDIR_RESULTS}/${tag}" ]; then
     CONTAINING_RELEASES+=("$tag")
   fi
-done
+done <<< "$SORTED_RELEASES"
 
 if [ ${#CONTAINING_RELEASES[@]} -eq 0 ]; then
   echo "No release found containing PR #${PR}. It may not be in a release yet."
